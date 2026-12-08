@@ -40,4 +40,4 @@ lerna-debug.log*
 !.vscode/extensions.json
 
 # Data
-/data/*
+/data/*.env.deploy

@@ -1,19 +1,115 @@
 #!/bin/bash
-# Build locally, then on each host: backup current dist, sync new dist, restart lcm api + file consumer.
-# lcm-ms-sync / lcm-wrk are NOT restarted here (restart them at a quiet time).
-set -e
+# LCM deploy - ONE host per run (CR-0015). Built locally, rsynced to the host's dist/.
+#
+#   ./deploy-prod.sh --host 10.10.0.71 --branch cr/0013-lcm-customer-cron-fix            # DRY-RUN: prints the plan, touches nothing
+#   ./deploy-prod.sh --host 10.10.0.71 --branch cr/0013-lcm-customer-cron-fix --yes      # really deploy
+#   ./deploy-prod.sh --host 10.10.0.70 --branch <b> --quiet --yes                        # also restart lcm-ms-sync, lcm-wrk (quiet hours)
+#   ./deploy-prod.sh --host 10.10.0.71 --list-backups
+#   ./deploy-prod.sh --host 10.10.0.71 --rollback dist.bak-YYYYMMDDHHMMSS --yes
+#
+# Rules: --host is mandatory (never all hosts); --branch must be the checked-out branch, clean, and equal to origin/<branch>;
+# dist/DEPLOY_INFO is written; current dist is backed up to dist.bak-<ts> first; lcm-wrk:payment-migration (VM 72) is never touched
+# (restart it by hand if a CR says so); package.json must match the host's (else run `npm ci` by hand first).
+# Config: DEPLOY_* from the environment or .env.deploy (see .env.deploy.example). The app never reads .env.deploy.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")"
 
-APP_DIR='~/apps/lcm-service'
-PROCESSES='lcm-ms-file lcm-api lcm-api1 lcm-api2'
-BACKUP="dist.bak-$(date +%Y%m%d%H%M)"
+# ---- config (env > .env.deploy > default) ----
+if [[ -f .env.deploy ]]; then
+  while IFS= read -r line; do
+    key="${line%%=*}"; val="${line#*=}"; val="${val%\"}"; val="${val#\"}"; val="${val%\'}"; val="${val#\'}"
+    [[ "$key" =~ ^DEPLOY_[A-Z0-9_]+$ && -z "${!key+x}" ]] && export "$key=$val"
+  done < <(grep -E '^DEPLOY_[A-Z0-9_]+=' .env.deploy || true)
+fi
+ALLOWED_HOSTS=(${DEPLOY_HOSTS:-10.10.0.70 10.10.0.71 10.10.0.72})
+SSH_USER="${DEPLOY_SSH_USER:-root}"
+APP_DIR="${DEPLOY_APP_DIR:-/root/apps/lcm-service}"
+PROCESSES="${DEPLOY_PM2_PROCESSES:-lcm-ms-file lcm-api lcm-api1 lcm-api2}"
+QUIET_PROCESSES="${DEPLOY_PM2_QUIET_PROCESSES:-lcm-ms-sync lcm-wrk}"
+API_PORTS=(${DEPLOY_API_PORTS:-3005 3105 3205})
+BACKUP_KEEP="${DEPLOY_BACKUP_KEEP:-5}"
+SSH_OPTS=(-p "${DEPLOY_SSH_PORT:-22}" -o ConnectTimeout=10 -o BatchMode=yes)
 
-npm run build
-
-for HOST in $(cat hosts); do
-  echo "===== $HOST"
-  ssh $HOST "cd $APP_DIR && cp -a dist $BACKUP"
-  rsync -a --delete ./dist/ $HOST:$APP_DIR/dist/
-  ssh $HOST "pm2 restart $PROCESSES"
+HOST=''; BRANCH=''; MODE=deploy; YES=0; QUIET=0; ROLLBACK_NAME=''
+while [[ $# -gt 0 ]]; do
+  case $1 in
+    --host) HOST="${2:-}"; shift 2 ;;
+    --branch) BRANCH="${2:-}"; shift 2 ;;
+    --quiet) QUIET=1; shift ;;
+    --yes) YES=1; shift ;;
+    --list-backups) MODE=list; shift ;;
+    --rollback) MODE=rollback; ROLLBACK_NAME="${2:-}"; shift 2 ;;
+    -h|--help) sed -n 2,14p "$0"; exit 0 ;;
+    *) echo "Unknown option: $1" >&2; exit 1 ;;
+  esac
 done
 
-echo "Done. Rollback: ssh HOST 'cd $APP_DIR && rm -rf dist && mv $BACKUP dist && pm2 restart $PROCESSES'"
+die() { echo "ERROR: $*" >&2; exit 1; }
+remote() { ssh "${SSH_OPTS[@]}" "$SSH_USER@$HOST" "$@"; }
+
+[[ -n "$HOST" ]] || die "--host <ip> is mandatory (one host per run). Allowed: ${ALLOWED_HOSTS[*]}"
+ok=0; for h in "${ALLOWED_HOSTS[@]}"; do [[ "$h" == "$HOST" ]] && ok=1; done
+(( ok )) || die "host '$HOST' is not in the allowed list: ${ALLOWED_HOSTS[*]}"
+(( QUIET )) && PROCESSES="$PROCESSES $QUIET_PROCESSES"
+
+case $MODE in
+  list)
+    remote "cd $APP_DIR && ls -1d dist.bak-* 2>/dev/null; echo '-- current:'; cat dist/DEPLOY_INFO 2>/dev/null || echo '(no DEPLOY_INFO)'"
+    exit 0 ;;
+  rollback)
+    [[ "$ROLLBACK_NAME" =~ ^dist\.bak-[0-9]{12,14}$ ]] || die "--rollback needs an explicit backup name (dist.bak-YYYYMMDDHHMMSS); see --list-backups"
+    echo "PLAN rollback on $HOST: restore $ROLLBACK_NAME to dist/, then pm2 restart: $PROCESSES"
+    (( YES )) || { echo "(dry-run: add --yes to execute; nothing was changed)"; exit 0; }
+    remote "cd $APP_DIR && test -d $ROLLBACK_NAME && cp -a dist dist.failed-\$(date +%Y%m%d%H%M%S) && rm -rf dist && cp -a $ROLLBACK_NAME dist && pm2 restart $PROCESSES >/dev/null"
+    verify_after=1 ;;
+esac
+
+if [[ "$MODE" == deploy ]]; then
+  [[ -n "$BRANCH" ]] || die "--branch <name> is mandatory (the branch to deploy; it must be the checked-out branch)"
+  cur=$(git rev-parse --abbrev-ref HEAD)
+  [[ "$cur" == "$BRANCH" ]] || die "checked-out branch is '$cur', not '$BRANCH'"
+  [[ -z "$(git status --porcelain --untracked-files=no)" ]] || die "working tree has uncommitted changes"
+  git fetch -q origin "$BRANCH" || die "cannot fetch origin/$BRANCH (push the branch first)"
+  [[ "$(git rev-parse HEAD)" == "$(git rev-parse "origin/$BRANCH")" ]] || die "HEAD differs from origin/$BRANCH (push/pull first)"
+  COMMIT=$(git rev-parse HEAD); SHORT=$(git rev-parse --short HEAD)
+  BACKUP="dist.bak-$(date +%Y%m%d%H%M%S)"
+  echo "PLAN deploy: host=$HOST branch=$BRANCH commit=$SHORT"
+  echo "  1. local: npm run build (node $(node -v)); write dist/DEPLOY_INFO (commit, branch, time, user, dist hash)"
+  echo "  2. $HOST: compare package.json with local (abort if different); backup: cp -a $APP_DIR/dist $APP_DIR/$BACKUP (keep last $BACKUP_KEEP timestamped backups)"
+  echo "  3. rsync -a --delete dist/ -> $HOST:$APP_DIR/dist/"
+  echo "  4. $HOST: pm2 restart $PROCESSES   (NOT lcm-wrk:payment-migration; NOT other hosts)"
+  echo "  5. verify: pm2 online + restart counts; GET / on ports ${API_PORTS[*]}"
+  echo "  Rollback: ./deploy-prod.sh --host $HOST --rollback $BACKUP --yes"
+  (( YES )) || { echo "(dry-run: add --yes to execute; nothing was changed, no ssh was made)"; exit 0; }
+
+  [[ -d node_modules ]] || die "node_modules missing: run npm ci in this checkout first"
+  rlocal=$(md5sum package.json | cut -d' ' -f1)
+  rrem=$(remote "md5sum $APP_DIR/package.json | cut -d' ' -f1")
+  [[ "$rlocal" == "$rrem" ]] || die "package.json differs from $HOST (deps changed): run npm ci there by hand first (see CR), then re-run"
+  npm run build
+  HASH=$(find dist -name '*.js' -type f | sort | xargs cat | md5sum | cut -c1-12)
+  printf 'commit=%s\nbranch=%s\nbuilt_at=%s\nbuilt_by=%s\ndist_hash=%s\n' "$COMMIT" "$BRANCH" "$(date '+%Y-%m-%d %H:%M:%S %z')" "$(git config user.name)" "$HASH" > dist/DEPLOY_INFO
+  before=$(remote "pm2 jlist 2>/dev/null" | python3 -c "import json,sys;raw=sys.stdin.read();print(json.dumps({p['name']:p['pm2_env']['restart_time'] for p in json.loads(raw[raw.index('['):])}))")
+  remote "cd $APP_DIR && cp -a dist $BACKUP && ls -1d dist.bak-* 2>/dev/null | grep -E '^dist\.bak-[0-9]{14}$' | head -n -$BACKUP_KEEP | xargs -r rm -rf"
+  rsync -a --delete -e "ssh ${SSH_OPTS[*]}" ./dist/ "$SSH_USER@$HOST:$APP_DIR/dist/"
+  remote "pm2 restart $PROCESSES >/dev/null"
+  verify_after=1
+fi
+
+if [[ "${verify_after:-0}" == 1 ]]; then
+  sleep 5; bad=0
+  remote "pm2 jlist 2>/dev/null" | python3 -c "
+import json,sys
+raw=sys.stdin.read(); want=set(sys.argv[1].split())
+bad=[p['name']+':'+p['pm2_env']['status'] for p in json.loads(raw[raw.index('['):]) if p['name'] in want and p['pm2_env']['status']!='online']
+print('  pm2: all online' if not bad else '  pm2 NOT online: '+' '.join(bad)); sys.exit(1 if bad else 0)" "$PROCESSES" || bad=1
+  for port in "${API_PORTS[@]}"; do
+    if remote "curl -fsS -m 5 http://localhost:$port/ >/dev/null"; then echo "  :$port OK"; else echo "  :$port FAILED"; bad=1; fi
+  done
+  if (( bad )); then
+    echo "VERIFY FAILED on $HOST - stop; other hosts untouched." >&2
+    [[ "$MODE" == deploy ]] && echo "Rollback: ./deploy-prod.sh --host $HOST --rollback $BACKUP --yes" >&2
+    exit 1
+  fi
+  [[ "$MODE" == deploy ]] && echo "Done: $SHORT on $HOST. Previous dist: $BACKUP. Restart counts before: $before"
+fi
