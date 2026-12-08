@@ -28,6 +28,47 @@ export class CustomerService extends BaseService<Customer> {
     this._partnersRepo = partnersRepository;
   }
 
+  /**
+   * CR-0014: dedicated search parameters (the old `query` / `resultCode` behaviour is unchanged).
+   *  - contractCode=X (repeat or comma-separate for several)  -> customers whose contractCodes contain X
+   *  - lastActivityResultCode=M (repeat or comma-separate)    -> customers whose lastActivity.resultCode is M
+   * Only plain strings are accepted (objects such as contractCode[$ne]=x are rejected with 400).
+   */
+  static applyContractAndActivityParams(where: { [key: string]: any }): void {
+    const toCondition = (name: string, value: any): any => {
+      const items = (Array.isArray(value) ? value : [value])
+        .flatMap((v) => {
+          if (typeof v !== 'string') {
+            throw new BadRequestException(`'${name}' must be a string`);
+          }
+          return v.split(',');
+        })
+        .map((v) => v.trim())
+        .filter((v) => v !== '');
+      if (items.length === 0) {
+        return undefined;
+      }
+      return items.length === 1 ? items[0] : { $in: items };
+    };
+    if (where.contractCode !== undefined) {
+      const condition = toCondition('contractCode', where.contractCode);
+      delete where.contractCode;
+      if (condition !== undefined) {
+        where['contractCodes'] = condition;
+      }
+    }
+    if (where.lastActivityResultCode !== undefined) {
+      const condition = toCondition(
+        'lastActivityResultCode',
+        where.lastActivityResultCode,
+      );
+      delete where.lastActivityResultCode;
+      if (condition !== undefined) {
+        where['lastActivity.resultCode'] = condition;
+      }
+    }
+  }
+
   async findManyWithPaging(
     filter: FindManyFilter,
     handler: DataHandler,
@@ -356,6 +397,7 @@ export class CustomerService extends BaseService<Customer> {
       filter.where['rcim'] = filter.where.resultCode;
       delete filter.where.resultCode;
     }
+    CustomerService.applyContractAndActivityParams(filter.where);
     delete filter.where.query;
     delete filter.where.sortBy;
     delete filter.where.searchBy;
