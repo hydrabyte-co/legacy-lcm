@@ -1,6 +1,7 @@
 'use strict';
 
 import { inspect } from 'util';
+import { redactForLog } from './log-redact';
 
 export function logData(
   level: string,
@@ -41,7 +42,7 @@ export function logData(
       if (params.length > 0 && params[0] !== null) {
         let paramsString = '';
         for (let i = 0; i < params.length; i++) {
-          const p = params[i];
+          const p = redactForLog(params[i]);
           if (typeof p === 'string' || typeof p === 'number') {
             paramsString += `${p}\n`;
           } else {

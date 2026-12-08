@@ -1,3 +1,4 @@
+import { redactForLog } from 'src/common/utils/log-redact';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const FormData = require('form-data');
 import writeXlsxFile from 'write-excel-file/node';
@@ -110,10 +111,13 @@ export class ExportDataService extends BaseService<ExportData> {
     exportData.status = ExportData_Status.Todo;
     console.log(``);
     console.log(``);
-    console.log(`Create new Export Data request`, exportData);
+    console.log(`Create new Export Data request`, redactForLog(exportData));
 
     const createResult = await super.createOne(exportData, handler);
-    console.log(`Emit data`, { exportDataId: createResult.id, handler });
+    console.log(`Emit data`, {
+      exportDataId: createResult.id,
+      userId: handler.userId,
+    });
     const emitResult = await this.client.emit(
       'process-export-data',
       JSON.stringify({ exportDataId: createResult.id.toString(), handler }),
@@ -204,7 +208,10 @@ export class ExportDataService extends BaseService<ExportData> {
     console.log(``);
     console.log(``);
     console.log(`Process Export Data request`);
-    console.log(`-- Received data from message queue`, data);
+    console.log(`-- Received data from message queue`, {
+      exportDataId: data.exportDataId,
+      userId: data.handler && data.handler.userId,
+    });
     let objectId;
     let processExportDataResult;
     try {

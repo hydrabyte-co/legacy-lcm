@@ -1,3 +1,4 @@
+import { redactForLog } from 'src/common/utils/log-redact';
 import {
   BadRequestException,
   ForbiddenException,
@@ -714,7 +715,7 @@ export class BaseService<T> {
   }> {
     delete handler.accessToken;
 
-    console.log(handler.request);
+    console.log(redactForLog(handler.request));
     data.changedAt = new Date();
     data.changedBy = JSON.parse(JSON.stringify(handler));
 
