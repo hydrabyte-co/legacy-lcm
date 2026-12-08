@@ -127,14 +127,19 @@ if [[ "$MODE" == deploy ]]; then
 fi
 
 if [[ "${verify_after:-0}" == 1 ]]; then
-  sleep 5; bad=0
-  remote "pm2 jlist 2>/dev/null" | python3 -c "
+  # Retry (S: VM 70 false failure at a fixed 5 s): every VERIFY_INTERVAL s (default 3), up to VERIFY_TRIES times (default 20 = ~60 s) per check.
+  tries="${VERIFY_TRIES:-20}"; interval="${VERIFY_INTERVAL:-3}"; bad=0
+  retry() { local i; for ((i = 1; i <= tries; i++)); do "$@" && return 0; sleep "$interval"; done; return 1; }
+  pm2_online() {
+    remote "pm2 jlist 2>/dev/null" | python3 -c "
 import json,sys
 raw=sys.stdin.read(); want=set(sys.argv[1].split())
 bad=[p['name']+':'+p['pm2_env']['status'] for p in json.loads(raw[raw.index('['):]) if p['name'] in want and p['pm2_env']['status']!='online']
-print('  pm2: all online' if not bad else '  pm2 NOT online: '+' '.join(bad)); sys.exit(1 if bad else 0)" "$PROCESSES" || bad=1
+sys.exit(1 if bad else 0)" "$PROCESSES"
+  }
+  if retry pm2_online; then echo "  pm2: all online"; else echo "  pm2 NOT all online after $((tries * interval)) s"; bad=1; fi
   for port in "${API_PORTS[@]}"; do
-    if remote "curl -fsS -m 5 http://localhost:$port/ >/dev/null"; then echo "  :$port OK"; else echo "  :$port FAILED"; bad=1; fi
+    if retry remote "curl -fsS -m 5 http://localhost:$port/ >/dev/null"; then echo "  :$port OK"; else echo "  :$port FAILED (after $((tries * interval)) s)"; bad=1; fi
   done
   if (( bad )); then
     echo "VERIFY FAILED on $HOST - stop; other hosts untouched." >&2
