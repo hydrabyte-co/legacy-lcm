@@ -30,15 +30,16 @@ API_PORTS=(${DEPLOY_API_PORTS:-3005 3105 3205})
 BACKUP_KEEP="${DEPLOY_BACKUP_KEEP:-5}"
 SSH_OPTS=(-p "${DEPLOY_SSH_PORT:-22}" -o ConnectTimeout=10 -o BatchMode=yes)
 
+need_val() { [[ -n "${2:-}" && "${2:-}" != --* ]] || { echo "ERROR: $1 needs a value" >&2; exit 1; }; }
 HOST=''; BRANCH=''; MODE=deploy; YES=0; QUIET=0; ROLLBACK_NAME=''
 while [[ $# -gt 0 ]]; do
   case $1 in
-    --host) HOST="${2:-}"; shift 2 ;;
-    --branch) BRANCH="${2:-}"; shift 2 ;;
+    --host) need_val "$1" "${2:-}"; HOST="$2"; shift 2 ;;
+    --branch) need_val "$1" "${2:-}"; BRANCH="$2"; shift 2 ;;
     --quiet) QUIET=1; shift ;;
     --yes) YES=1; shift ;;
     --list-backups) MODE=list; shift ;;
-    --rollback) MODE=rollback; ROLLBACK_NAME="${2:-}"; shift 2 ;;
+    --rollback) need_val "$1" "${2:-}"; MODE=rollback; ROLLBACK_NAME="$2"; shift 2 ;;
     -h|--help) sed -n 2,14p "$0"; exit 0 ;;
     *) echo "Unknown option: $1" >&2; exit 1 ;;
   esac
@@ -50,7 +51,34 @@ remote() { ssh "${SSH_OPTS[@]}" "$SSH_USER@$HOST" "$@"; }
 [[ -n "$HOST" ]] || die "--host <ip> is mandatory (one host per run). Allowed: ${ALLOWED_HOSTS[*]}"
 ok=0; for h in "${ALLOWED_HOSTS[@]}"; do [[ "$h" == "$HOST" ]] && ok=1; done
 (( ok )) || die "host '$HOST' is not in the allowed list: ${ALLOWED_HOSTS[*]}"
+# Restart ONLY the exact process names in $PROCESSES (by pm_id from `pm2 jlist`, each name must match exactly one process),
+# then check that no *payment* worker changed restart_time (S1). Prints a line; exits non-zero on any problem.
+RESTART_PY='
+import json,subprocess,sys
+want=sys.argv[1].split()
+def apps():
+    raw=subprocess.run(["pm2","jlist"],capture_output=True,text=True).stdout
+    return json.loads(raw[raw.index("["):])
+a=apps(); ids=[]
+for w in want:
+    m=[x for x in a if x["name"]==w]
+    if len(m)!=1:
+        print("ERROR: process %s matched %d times" % (w,len(m))); sys.exit(2)
+    ids.append(str(m[0]["pm_id"]))
+guard={x["name"]:x["pm2_env"]["restart_time"] for x in a if "payment" in x["name"]}
+subprocess.run(["pm2","restart"]+ids,check=True,stdout=subprocess.DEVNULL)
+after={x["name"]:x["pm2_env"]["restart_time"] for x in apps() if "payment" in x["name"]}
+if guard!=after:
+    print("ERROR: payment worker restart_time changed",guard,after); sys.exit(3)
+print("restarted ids",ids,"| payment worker untouched:",guard)
+'
+restart_exact() { remote "python3 -c '$RESTART_PY' $(printf '%q' "$PROCESSES")"; }
+
 (( QUIET )) && PROCESSES="$PROCESSES $QUIET_PROCESSES"
+# Guard (S1): this script must never restart the VM 72 payment worker; only exact names from the list below are restarted.
+for p in $PROCESSES; do
+  case "$p" in *payment*|*migration*) die "refusing to restart '$p' (payment-migration is restarted by hand, only on VM 72)";; esac
+done
 
 case $MODE in
   list)
@@ -60,7 +88,9 @@ case $MODE in
     [[ "$ROLLBACK_NAME" =~ ^dist\.bak-[0-9]{12,14}$ ]] || die "--rollback needs an explicit backup name (dist.bak-YYYYMMDDHHMMSS); see --list-backups"
     echo "PLAN rollback on $HOST: restore $ROLLBACK_NAME to dist/, then pm2 restart: $PROCESSES"
     (( YES )) || { echo "(dry-run: add --yes to execute; nothing was changed)"; exit 0; }
-    remote "cd $APP_DIR && test -d $ROLLBACK_NAME && cp -a dist dist.failed-\$(date +%Y%m%d%H%M%S) && rm -rf dist && cp -a $ROLLBACK_NAME dist && pm2 restart $PROCESSES >/dev/null"
+    # atomic swap: copy backup to dist.new, then rename (no moment without dist/); keep the newest 2 dist.failed-*
+    remote "cd $APP_DIR && test -d $ROLLBACK_NAME && rm -rf dist.new && cp -a $ROLLBACK_NAME dist.new && mv dist dist.failed-\$(date +%Y%m%d%H%M%S) && mv dist.new dist && ls -1d dist.failed-* | head -n -2 | xargs -r rm -rf"
+    restart_exact
     verify_after=1 ;;
 esac
 
@@ -68,7 +98,7 @@ if [[ "$MODE" == deploy ]]; then
   [[ -n "$BRANCH" ]] || die "--branch <name> is mandatory (the branch to deploy; it must be the checked-out branch)"
   cur=$(git rev-parse --abbrev-ref HEAD)
   [[ "$cur" == "$BRANCH" ]] || die "checked-out branch is '$cur', not '$BRANCH'"
-  [[ -z "$(git status --porcelain --untracked-files=no)" ]] || die "working tree has uncommitted changes"
+  [[ -z "$(git status --porcelain)" ]] || die "working tree has uncommitted or untracked files (commit or remove them)"
   git fetch -q origin "$BRANCH" || die "cannot fetch origin/$BRANCH (push the branch first)"
   [[ "$(git rev-parse HEAD)" == "$(git rev-parse "origin/$BRANCH")" ]] || die "HEAD differs from origin/$BRANCH (push/pull first)"
   COMMIT=$(git rev-parse HEAD); SHORT=$(git rev-parse --short HEAD)
@@ -92,7 +122,7 @@ if [[ "$MODE" == deploy ]]; then
   before=$(remote "pm2 jlist 2>/dev/null" | python3 -c "import json,sys;raw=sys.stdin.read();print(json.dumps({p['name']:p['pm2_env']['restart_time'] for p in json.loads(raw[raw.index('['):])}))")
   remote "cd $APP_DIR && cp -a dist $BACKUP && ls -1d dist.bak-* 2>/dev/null | grep -E '^dist\.bak-[0-9]{14}$' | head -n -$BACKUP_KEEP | xargs -r rm -rf"
   rsync -a --delete -e "ssh ${SSH_OPTS[*]}" ./dist/ "$SSH_USER@$HOST:$APP_DIR/dist/"
-  remote "pm2 restart $PROCESSES >/dev/null"
+  restart_exact
   verify_after=1
 fi
 
