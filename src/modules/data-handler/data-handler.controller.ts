@@ -1,6 +1,7 @@
 import {
   Controller,
   Get,
+  HttpCode,
   Param,
   Post,
   Query,
@@ -14,6 +15,7 @@ import {
   ControllerInfo,
 } from 'src/common/decorators/service-info';
 import { DataHandlerService } from './data-handler.service';
+import { CronOrAuthGuard } from './cron-or-auth.guard';
 import { DataHandler } from 'src/common/modules/base/entity/data.class';
 import { Services } from 'src/common/enums/services';
 import { Resources } from 'src/common/enums/resources';
@@ -24,14 +26,17 @@ import { Resources } from 'src/common/enums/resources';
 export class DataHandlerController {
   constructor(private readonly dataHandlerService: DataHandlerService) {}
 
+  // Starts the job in the background and returns at once (202). Protected: X-Cron-Key (env CRON_INTERNAL_KEY) or an authenticated user.
+  // Optional query: dryRun=true (compute and log only, no writes), limit=N (only the first N customers).
   @Post('/process-customer-data')
-  //@UseGuards(AuthGuard, RolesGuard)
-  async processCustomerData(
-    //@Body() data: CreateCustomerData,
-    @Req() req,
-  ): Promise<any> {
+  @HttpCode(202)
+  @UseGuards(CronOrAuthGuard)
+  async processCustomerData(@Query() query, @Req() req): Promise<any> {
     const handler = req.user || new DataHandler();
-    return await this.dataHandlerService.processCustomerData(handler);
+    return await this.dataHandlerService.startProcessCustomerData(handler, {
+      dryRun: query?.dryRun === 'true',
+      limit: parseInt(query?.limit || '0', 10) || 0,
+    });
   }
 
   @Post('/query-contacts')
