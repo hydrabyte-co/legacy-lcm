@@ -1,6 +1,6 @@
 # CLAUDE.md - LCM Service (legacy-lcm)
 
-Hệ thống quản lý thu hồi nợ (Loans Collection Management) cho VPLS Hoàn Kim, chạy PROD. NestJS 8 + TypeScript 4, TypeORM (MongoDB), MSSQL (`mssql`), RabbitMQ. Đây là nhánh **`stable`** = nhánh deploy; bản chạy prod phải khớp một commit/tag của nhánh này (xem mục Prod LCM: hiện `stable` đang chậm 1 commit so với prod). Tài liệu team (CR, changelog, runbook, backlog) nằm ở Drive `teams/04fbaec5/` (dùng bản mới nhất ở đó khi mâu thuẫn).
+Hệ thống quản lý thu hồi nợ (Loans Collection Management) cho VPLS Hoàn Kim, chạy PROD. NestJS 8 + TypeScript 4, TypeORM (MongoDB), MSSQL (`mssql`), RabbitMQ. Đây là nhánh **`stable`** = nhánh deploy; bản chạy prod phải khớp một commit/tag của nhánh này (hiện `stable` = prod = `683e0e4`, tag `prod-lcm-20261209`). Tài liệu team (CR, changelog, runbook, backlog) nằm ở Drive `teams/04fbaec5/` (dùng bản mới nhất ở đó khi mâu thuẫn).
 
 ## Quy trình team Hoàn Kim (bắt buộc)
 1. **CR trước, code sau.** CR ở Drive `specs/change-requests/CR-NNNN-<slug>.md` (+ INDEX), cần trạng thái **Đã duyệt** của anh Dũng. Hotfix khẩn: làm tối thiểu, báo anh ngay, bổ sung CR sau. Repo giữ `docs/change-requests/CR-NNNN-<slug>/plan.md` (dòng đầu là link CR trên Drive) khi CR có kế hoạch kỹ thuật.
@@ -32,11 +32,11 @@ Test local: **API-only, tắt worker/cron/consumer, chỉ GET**. Cấm chạy co
 `NODE_ENV, APP_TYPE, API_PORT, LOGGER, WORKER_TYPE, WORKER_INTERVAL, WORKER_INTERVAL_TIME, MIGRATION_RECORDS_COUNT, MIGRATION_COLLECTION_NAMES, MONGODB_URL, MONGODB_VOICE_URL, MSSQLDB_URL, RABBITMQ_URL, RABBITMQ_QUEUE, JWT_SECRET, JWT_ALGORITHIM, JWT_EXPIRES_IN, APP_ID, APP_SECRET, APP_ROLE, SIMEDGE_APP_USER, SIMEDGE_APP_PASS, STORAGE_API_ROOT_URL, VOICE_API_ROOT_URL, VOICE_API_BASIC_AUTH`; cron khách: **`CRON_INTERNAL_KEY`** (khóa header `X-Cron-Key`, tối thiểu 16 ký tự; chưa đặt thì đường khóa tắt), tùy chọn `CUSTOMER_JOB_CHUNK`, `CUSTOMER_JOB_MAX_RSS_MB`. Tên biến trong `.env` các VM giống nhau; biến theo process (`API_PORT`, `APP_TYPE`, `WORKER_TYPE`, `RABBITMQ_QUEUE`) đặt qua `ecosystem.config.js`. `MIGRATION_COLLECTION_NAMES` khác nhau theo VM (xem dưới).
 
 ## Prod LCM (xác nhận tới 2026-12-09)
-- **Bản đang chạy (2026-12-10) = commit `683e0e4`** (nhánh `cr/0002-lcm-remove-token-log`; hash dist `04bab11e9d17`, `dist/DEPLOY_INFO` trên cả 3 VM). `stable` hiện ở `9c2a585` và **thiếu CR-0002** (`683e0e4` chỉ hơn `9c2a585` đúng commit này, fast-forward được): cần fast-forward `stable` lên `683e0e4` (Lead/anh Dũng duyệt) để `stable` = prod. **Tới khi đó, mọi CR mới cắt từ `683e0e4`/`cr/0002`, không cắt từ `9c2a585`**, nếu không lần deploy sau sẽ làm mất CR-0002 (cùng kiểu sự cố B-0064).
+- **Bản đang chạy = commit `683e0e4` = đầu `stable`** (hash dist `04bab11e9d17`, `dist/DEPLOY_INFO` trên cả 3 VM; gồm CR-0015, CR-0013, CR-0014, CR-0002). Tag `prod-lcm-20261209` (annotated) trỏ `683e0e4`; tag cũ `prod-lcm-20261208` giữ ở `c4a73c5` (bản trước CR-0013/0014/0002). CR mới cắt từ `stable`; sau mỗi lần deploy phải fast-forward `stable` lên đúng commit đã chạy prod để `stable` luôn = prod.
 - Thư mục `/root/apps/lcm-service` trên 3 VM (70, 71, 72), pm2 như bảng trên đều có ở cả 3 VM. **`lcm-wrk:payment-migration` CHỈ VM 72** (không có khóa; chạy 2 nơi sẽ trùng); `deploy-prod.sh` có guard không restart nó.
 - `lcm-wrk` mỗi VM giữ **một nhóm collection riêng** (VM 70 `activities`, VM 71 `calls`, VM 72 `customers,contracts,references,investigations`): không sao chép cấu hình worker giữa các VM.
 - Cron VM 70 lúc 00:00: `process-customer-data` (gọi `127.0.0.1:3005` kèm header `X-Cron-Key` đọc từ `.env`, CR-0013) và `lxm/utils/update-class-codes`. Job chạy nền theo lô, tự dừng khi RSS vượt `CUSTOMER_JOB_MAX_RSS_MB`; endpoint cần khóa hoặc JWT có quyền (không còn mở). Không sửa cron/`.env` khi chưa có CR.
-- Tag: `prod-lcm-20261208` (bản prod mốc), `legacy-main-pre-release-20261208` (main cũ). Tag mới sau mỗi deploy lớn: `prod-lcm-YYYYMMDD` (Lead xác nhận tên và push).
+- Tag: `prod-lcm-20261209` (bản prod hiện tại `683e0e4`), `prod-lcm-20261208` (`c4a73c5`, trước CR-0013/0014/0002), `legacy-main-pre-release-20261208` (main cũ). Tag mới sau mỗi deploy lớn: `prod-lcm-YYYYMMDD` (Lead xác nhận tên và push).
 - Không có `/health`: smoke dùng `GET /` các cổng 3005/3105/3205 (trả `{id,name}`).
 
 ## Deploy (chỉ khi CR được duyệt)
