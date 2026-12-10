@@ -1,3 +1,4 @@
+import { redactForLog } from 'src/common/utils/log-redact';
 import * as fs from 'fs';
 import * as path from 'path';
 import { ObjectId } from 'mongodb';
@@ -119,7 +120,7 @@ export class ImportDataService extends BaseService<ImportData> {
     importData.status = ImportData_Status.New;
     console.log(``);
     console.log(``);
-    console.log(`Create new Data File`, importData);
+    console.log(`Create new Data File`, redactForLog(importData));
     if (urlRegex.test(importData.fileName)) {
       const now = new Date();
       const dataDirPath = './data';
@@ -294,7 +295,10 @@ export class ImportDataService extends BaseService<ImportData> {
     console.log(``);
     console.log(``);
     console.log(`Process Data File`);
-    console.log(`-- Received data from message queue`, data);
+    console.log(`-- Received data from message queue`, {
+      importDataId: data.importDataId,
+      userId: data.handler && data.handler.userId,
+    });
     let objectId;
     let processExportDataResult;
     try {
@@ -307,7 +311,7 @@ export class ImportDataService extends BaseService<ImportData> {
         },
         //data.importDataId,
       );
-      console.log(`-- Data file`, importData);
+      console.log(`-- Data file`, redactForLog(importData));
       if (importData) {
         try {
           await this.processImportFile(importData, data.handler);

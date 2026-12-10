@@ -1,3 +1,4 @@
+import { redactForLog } from 'src/common/utils/log-redact';
 import { Controller, Get } from '@nestjs/common';
 import { EventPattern } from '@nestjs/microservices';
 import { App } from './app.entity';
@@ -14,6 +15,6 @@ export class AppController {
 
   @EventPattern('event')
   async handleEvent(data: Record<string, unknown>) {
-    console.log(data);
+    console.log(redactForLog(data));
   }
 }
