@@ -1,5 +1,6 @@
 # Hướng dẫn sử dụng API `/activities`
 
+> Cập nhật 2026-12-15: bổ sung `orgId`/`staffCode` cho Basic auth (đã deploy prod 10.10.0.70/.71/.72).
 > Service: LCM Service · Module: `src/modules/activity` · Collection MongoDB: `activities`
 > Nguồn: đọc từ code (controller, service, DTO, entity, base service). Các ví dụ response là **mẫu minh hoạ dựng theo cấu trúc code**, chưa gọi thật trên môi trường nào.
 
@@ -73,7 +74,8 @@ Luồng thường dùng: **(1)** POST với `resultCode: ""` ngay khi bắt đ�
 
 ### 5.2 Cập nhật (`PATCH /:id`)
 
-- Body bắt buộc `resultCode`, `resultParentCode`, `note`, `reference`; tuỳ chọn `ptpDate`, `ptpAmount`. Các field khác bị loại (whitelist).
+- Body bắt buộc `resultCode`, `resultParentCode`, `note`, `reference`; tuỳ chọn `ptpDate`, `ptpAmount`, `staffCode` (chỉ có tác dụng với Basic auth; JWT bị bỏ). Các field khác bị loại (whitelist).
+- Basic auth cần header `x-hydrabyte-orgid` khớp `owner.orgId` của bản ghi, nếu không trả `403`.
 - Đặt lại `syncedAt = 0`, `queuedAt = 0` (đánh dấu cần đồng bộ lại).
 - Sau khi cập nhật, ghi lại `lastActivity` / `lastPTPActivity` của khách hàng theo activity vừa sửa (`ptpAmount > 0` → là PTP, ngược lại reset).
 - **Lưu ý:** PATCH **không** kiểm tra `resultCode` có tồn tại / khớp `resultParentCode` (khác với POST).
@@ -114,7 +116,8 @@ Body:
 | `reference` | ✔ | object (có thể `{}`) |
 | `resultCode`, `resultParentCode` | | Mặc định `""` |
 | `note`, `ptpDate`, `ptpAmount`, `performAt` | | `performAt` bị server ghi đè |
-| `staffCode` | | Bị server ghi đè từ token |
+| `staffCode` | | JWT: bị server ghi đè từ token. Basic auth: dùng giá trị trong body |
+| `orgId` | | Chỉ dùng với Basic auth → `owner.orgId` của bản ghi; không gửi thì dùng header `x-hydrabyte-orgid`. JWT: bỏ qua. Không lưu thành field |
 
 Request (mở cuộc gọi, chưa có kết quả):
 
