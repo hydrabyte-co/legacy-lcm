@@ -26,6 +26,9 @@ import { FindActivityByIdActivity } from './dto/find-one.dto';
 import { UpdateActivityData, UpdateActivityResult } from './dto/update-one.dto';
 import { Activity } from './entity/activity.entity';
 
+// Basic auth (app credentials) sets appId; JWT auth always has appId = ''
+const isBasicAuth = (req: Request): boolean => !!(req.user as any)?.appId;
+
 @ServiceInfo(Services.LCM)
 @ControllerInfo(Resources.LCM_Activities)
 @Controller(Resources.LCM_Activities)
@@ -41,6 +44,15 @@ export class ActivitiesController extends BaseController {
     @Body() data: CreateActivityData,
     @Req() req: Request,
   ): Promise<CreateActivityResult> {
+    // Basic auth (app credentials) has no staffCode/orgId from token: take them from body.
+    // JWT users: body values are ignored.
+    const orgId = data.orgId;
+    const staffCode = data.staffCode;
+    delete data.orgId;
+    if (isBasicAuth(req)) {
+      if (orgId) req.user['orgId'] = orgId;
+      if (staffCode) req.user['staffCode'] = staffCode;
+    }
     return await super.createOne(data, req);
   }
 
@@ -70,6 +82,10 @@ export class ActivitiesController extends BaseController {
     @Body() data: UpdateActivityData,
     @Req() req: Request,
   ): Promise<UpdateActivityResult> {
+    // staffCode in body is only allowed with basic auth; JWT users cannot change it
+    if (!isBasicAuth(req) || !data.staffCode) {
+      delete data.staffCode;
+    }
     if (data.ptpDate) {
       data.ptpDate = new Date(data.ptpDate);
     }
