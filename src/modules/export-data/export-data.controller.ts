@@ -12,7 +12,7 @@ import {
   ValidationPipe
 } from '@nestjs/common';
 import { Ctx, EventPattern, Payload, RmqContext } from '@nestjs/microservices';
-import { AuthGuard } from '@nestjs/passport';
+import { AuthGuard } from '../../common/guards/auth/auth.guard';
 import { Request } from 'express';
 import { ControllerInfo, ServiceInfo } from '../../common/decorators/service-info';
 import { Resources } from '../../common/enums/resources';
