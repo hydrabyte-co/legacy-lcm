@@ -44,6 +44,12 @@ export class UpdateActivityData extends UpdateOneData {
   @IsNumber()
   @IsOptional()
   ptpAmount = 0;
+
+  // Only honored when authenticated with basic auth (see ActivitiesController)
+  @IsString()
+  @IsOptional()
+  @MaxLength(48)
+  staffCode?: string;
 }
 export class UpdateActivityResult extends UpdateOneResult {
   @Expose()

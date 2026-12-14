@@ -31,6 +31,12 @@ export class CreateActivityData extends BaseCreateData {
   @MaxLength(24)
   staffCode? = '';
 
+  // Only honored when authenticated with basic auth (see ActivitiesController)
+  @IsString()
+  @IsOptional()
+  @MaxLength(48)
+  orgId?: string;
+
   @IsEnum(ActivityTypeCode)
   @IsNotEmpty()
   type = ActivityTypeCode.Call;
