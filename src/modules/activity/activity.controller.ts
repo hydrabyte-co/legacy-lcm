@@ -31,7 +31,7 @@ import { Activity } from './entity/activity.entity';
 import { DataHandler } from 'src/common/modules/base/entity/data.class';
 
 // Basic auth (app credentials) sets appId; JWT auth always has appId = ''
-const isBasicAuth = (req: Request): boolean => !!(req.user as any)?.appId;
+const isBasicAuth = (req: any): boolean => !!req?.user?.appId;
 
 @ServiceInfo(Services.LCM)
 @ControllerInfo(Resources.LCM_Activities)
