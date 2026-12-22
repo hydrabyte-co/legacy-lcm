@@ -39,3 +39,10 @@
 - mongod tạm: unique cũ `code` báo dup (11000) với CSO/CTR + CSO/KTT; sau khi drop `code_1` và tạo `uq_org_parent_code` nạp 38/38 qua POST /results (0 lỗi). GET /results: 38 (8 cha, 30 con), 0 trùng (parent, code); isSelectable cha=false, con=true.
 - POST /activities: CSO/CTR, CSO/KTT, GDN/NPTP, DT2/DT2 -> 201; CSO/PTP -> 400 "not matched"; ZZZ/CTR -> 400 "not existed".
 - `load_results.py` trong thư mục này là script nạp dùng ở local (Basic auth + header); bản prod dùng JWT bot (sẽ sửa phần auth, không lưu mật khẩu).
+
+## Kết quả triển khai prod (2026-12-22)
+- Index mới `uq_org_parent_code` {owner.orgId,parentCode,code} tạo trước; deploy 0d070b6 lần lượt .70/.71/.72 (backup: .70 dist.bak-20261222025210, .71 dist.bak-20261222025302, .72 dist.bak-20261222025327).
+- Nạp lần 1 dừng ở 18/38: `DT2` con vấp unique cũ `UQ_cb56bae6a9b070ac825961f3b34` (tên thật trên prod, không phải `code_1`). Đã drop index cũ, nạp tiếp 20 bản ghi còn lại. Bài học: drop unique cũ TRƯỚC khi nạp.
+- Kết quả: GET /results = 38 (8 cha, 30 con), 0 trùng, orgId Hoàn Kim, index 0..37.
+- Xoá mềm 2 bản ghi hex (`63b0ff56cd2b035cd9cbddaa`, `63b1422743fba9602250f549`); hoàn tác: `$set isDeleted:false`.
+- Danh sách _id đã tạo: `/var/lib/xrt/agents/nuno-a06b58/results_loaded_ids.json` (ngoài repo).

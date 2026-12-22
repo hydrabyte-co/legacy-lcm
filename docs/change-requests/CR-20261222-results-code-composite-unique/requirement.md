@@ -1,6 +1,6 @@
 # CR-20261222-results-code-composite-unique: Nạp bộ mã kết quả liên hệ (results) cho Hoàn Kim
 
-- **Trạng thái:** Draft (chờ duyệt plan)
+- **Trạng thái:** Deployed (2026-12-22, commit 0d070b6; chưa merge vào main)
 - **Người yêu cầu:** tonyh@hydrabyte.co
 - **Ngày tạo:** 2026-12-22
 - **Nhánh:** `cr/results-code-composite-unique` (nền: prod `683e0e4` + hotfix `532b701`, KHÔNG phải `main`)
