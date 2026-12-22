@@ -32,3 +32,10 @@
 - Nền deploy không phải main (lệch 44 commit); CR này cần port sang main sau.
 - Chưa biết service ngoài LCM đọc `results`; chưa biết FE dùng `isSelectable`/`isActive` thế nào (giả định ở requirement).
 - Nạp trực tiếp vào prod: dùng API nên có validate, nhưng thêm dữ liệu vẫn khó hoàn tác sạch nếu đã có activity dùng mã.
+
+## Kết quả test local (2026-12-22)
+- Build pass; jest activity 7/7 pass (có --moduleNameMapper).
+- Phát hiện: `@Index` với path lồng `owner.orgId` làm TypeORM báo lỗi và app KHÔNG khởi động -> đã bỏ decorator, index tạo tay (comment trong entity).
+- mongod tạm: unique cũ `code` báo dup (11000) với CSO/CTR + CSO/KTT; sau khi drop `code_1` và tạo `uq_org_parent_code` nạp 38/38 qua POST /results (0 lỗi). GET /results: 38 (8 cha, 30 con), 0 trùng (parent, code); isSelectable cha=false, con=true.
+- POST /activities: CSO/CTR, CSO/KTT, GDN/NPTP, DT2/DT2 -> 201; CSO/PTP -> 400 "not matched"; ZZZ/CTR -> 400 "not existed".
+- `load_results.py` trong thư mục này là script nạp dùng ở local (Basic auth + header); bản prod dùng JWT bot (sẽ sửa phần auth, không lưu mật khẩu).

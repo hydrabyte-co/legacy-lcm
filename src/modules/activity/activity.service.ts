@@ -99,9 +99,16 @@ export class ActivityService extends BaseService<Activity> {
     const contract = await this._contractsRepo.findOne({
       where: { code: data.contractCode },
     });
-    const result = await this._resultsRepo.findOne({
-      where: { code: data.resultCode },
+    // Same code can exist under several parents: prefer exact (code, parentCode),
+    // fall back to code only to keep the 'not matched' error for wrong parent.
+    let result = await this._resultsRepo.findOne({
+      where: { code: data.resultCode, parentCode: data.resultParentCode },
     });
+    if (!result) {
+      result = await this._resultsRepo.findOne({
+        where: { code: data.resultCode },
+      });
+    }
     const customer = await this._customersRepo.findOne({
       where: { code: data.customerCode },
     });
